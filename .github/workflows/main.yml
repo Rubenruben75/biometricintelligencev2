@@ -29,26 +29,25 @@ jobs:
           python-version: "3.12"
           architecture: "x64"
 
-      - name: Localizar y descomprimir proyecto
+      - name: Descomprimir código fuente
         shell: pwsh
         run: |
           if (!(Test-Path "BiometricIntelligence.zip")) {
-            throw "No se encuentra BiometricIntelligence.zip en la raíz."
+            throw "No se encuentra BiometricIntelligence.zip"
           }
 
-          Expand-Archive -Path "BiometricIntelligence.zip" -DestinationPath "source" -Force
+          Expand-Archive "BiometricIntelligence.zip" "source" -Force
 
-          $spec = Get-ChildItem "source" -Filter "BiometricIntelligence.spec" -Recurse |
-            Select-Object -First 1
+          $spec = Get-ChildItem "source" -Filter "BiometricIntelligence.spec" -Recurse | Select-Object -First 1
 
           if (!$spec) {
-            throw "No se encuentra BiometricIntelligence.spec dentro del ZIP."
+            throw "No se encuentra el archivo SPEC."
           }
 
           $project = $spec.Directory.Parent.FullName
 
           if (!(Test-Path "$project/main.py")) {
-            throw "No se encuentra main.py en $project"
+            throw "No se encuentra main.py"
           }
 
           if (!(Test-Path "$project/requirements-dev.txt")) {
@@ -56,10 +55,10 @@ jobs:
           }
 
           if (!(Test-Path "$project/tools/download_models.py")) {
-            throw "No se encuentra tools/download_models.py"
+            throw "No se encuentra el descargador de modelos."
           }
 
-          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "PROJECT_DIR=$project" | Out-File $env:GITHUB_ENV -Append
 
       - name: Instalar dependencias
         shell: pwsh
@@ -68,15 +67,12 @@ jobs:
           pip install -r "$env:PROJECT_DIR/requirements-dev.txt"
           pip install pyinstaller pytest
 
-      - name: Descargar modelos MediaPipe
+      - name: Descargar modelos
         shell: pwsh
         run: |
           Set-Location "$env:PROJECT_DIR"
           python tools/download_models.py
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Error descargando los modelos."
-          }
+          if ($LASTEXITCODE -ne 0) { throw "Error descargando modelos." }
 
           $models = @(
             "models/face_landmarker.task",
@@ -95,35 +91,21 @@ jobs:
         run: |
           Set-Location "$env:PROJECT_DIR"
           python -m pytest -q
+          if ($LASTEXITCODE -ne 0) { throw "Pruebas fallidas." }
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Las pruebas han fallado."
-          }
-
-      - name: Compilar aplicación Windows
+      - name: Compilar EXE
         shell: pwsh
         run: |
           Set-Location "$env:PROJECT_DIR"
-
           pyinstaller --noconfirm --clean --workpath .pyi-work --distpath dist build/BiometricIntelligence.spec
+          if ($LASTEXITCODE -ne 0) { throw "Error compilando EXE." }
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Error compilando el ejecutable."
-          }
-
-      - name: Comprobar ejecutable
+      - name: Comprobar EXE
         shell: pwsh
         run: |
-          Set-Location "$env:PROJECT_DIR"
-
-          $exe = Get-ChildItem "dist" -Filter "BiometricIntelligence.exe" -Recurse |
-            Select-Object -First 1
-
-          if (!$exe) {
-            throw "No se ha generado BiometricIntelligence.exe."
-          }
-
-          Write-Host "Ejecutable encontrado: $($exe.FullName)"
+          $exe = Get-ChildItem "$env:PROJECT_DIR/dist" -Filter "BiometricIntelligence.exe" -Recurse | Select-Object -First 1
+          if (!$exe) { throw "No se ha generado el ejecutable." }
+          Write-Host $exe.FullName
 
       - name: Publicar ejecutable
         uses: actions/upload-artifact@v4
