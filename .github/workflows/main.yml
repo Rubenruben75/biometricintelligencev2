@@ -1,3 +1,4 @@
+
 name: Build Biometric Intelligence Windows
 
 on:
@@ -13,6 +14,7 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 90
+
     env:
       PYTHONUTF8: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -21,16 +23,113 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Instalar Python 3.12 x64
+      - name: Instalar Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           architecture: "x64"
 
-      - name: Descomprimir código fuente
+      - name: Localizar y descomprimir proyecto
         shell: pwsh
         run: |
-          if (!(Test-Path "BiometricIntelligence.zip")) { throw "No se encuentra BiometricIntelligence.zip en la raíz." }
+          if (!(Test-Path "BiometricIntelligence.zip")) {
+            throw "No se encuentra BiometricIntelligence.zip en la raíz."
+          }
+
           Expand-Archive -Path "BiometricIntelligence.zip" -DestinationPath "source" -Force
-          $project = "source/BiometricIntelligence"
-          if (!(Test-Path "$project/main.py")) { throw "No se encuentra main.py en el ZIP." }
+
+          $spec = Get-ChildItem "source" -Filter "BiometricIntelligence.spec" -Recurse |
+            Select-Object -First 1
+
+          if (!$spec) {
+            throw "No se encuentra BiometricIntelligence.spec dentro del ZIP."
+          }
+
+          $project = $spec.Directory.Parent.FullName
+
+          if (!(Test-Path "$project/main.py")) {
+            throw "No se encuentra main.py en $project"
+          }
+
+          if (!(Test-Path "$project/requirements-dev.txt")) {
+            throw "No se encuentra requirements-dev.txt"
+          }
+
+          if (!(Test-Path "$project/tools/download_models.py")) {
+            throw "No se encuentra tools/download_models.py"
+          }
+
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Instalar dependencias
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r "$env:PROJECT_DIR/requirements-dev.txt"
+          pip install pyinstaller pytest
+
+      - name: Descargar modelos MediaPipe
+        shell: pwsh
+        run: |
+          Set-Location "$env:PROJECT_DIR"
+          python tools/download_models.py
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Error descargando los modelos."
+          }
+
+          $models = @(
+            "models/face_landmarker.task",
+            "models/pose_landmarker_lite.task",
+            "models/hand_landmarker.task"
+          )
+
+          foreach ($model in $models) {
+            if (!(Test-Path $model)) {
+              throw "Falta el modelo: $model"
+            }
+          }
+
+      - name: Ejecutar pruebas
+        shell: pwsh
+        run: |
+          Set-Location "$env:PROJECT_DIR"
+          python -m pytest -q
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Las pruebas han fallado."
+          }
+
+      - name: Compilar aplicación Windows
+        shell: pwsh
+        run: |
+          Set-Location "$env:PROJECT_DIR"
+
+          pyinstaller --noconfirm --clean --workpath .pyi-work --distpath dist build/BiometricIntelligence.spec
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Error compilando el ejecutable."
+          }
+
+      - name: Comprobar ejecutable
+        shell: pwsh
+        run: |
+          Set-Location "$env:PROJECT_DIR"
+
+          $exe = Get-ChildItem "dist" -Filter "BiometricIntelligence.exe" -Recurse |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "No se ha generado BiometricIntelligence.exe."
+          }
+
+          Write-Host "Ejecutable encontrado: $($exe.FullName)"
+
+      - name: Publicar ejecutable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Biometric-Intelligence-Windows-x64
+          path: source/**/dist/**
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
